@@ -6,26 +6,17 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 import re
+from collections.abc import Iterator, Mapping
 from urllib.parse import urlparse
 
 from auto_ontology.catalog.table_filter import TableFilter, from_connection
 from auto_ontology.connectors.base import SQLDatabase
 
 from auto_ontology.connectors.connection_string_factory import build_connection_string
-from auto_ontology.connectors.bigquery import BigQueryDatabase
-from auto_ontology.connectors.clickhouse import ClickHouseDatabase
-from auto_ontology.connectors.databricks import DatabricksDatabase
-from auto_ontology.connectors.duckdb import DuckDBDatabase
-from auto_ontology.connectors.heavydb import HeavyDBDatabase
-from auto_ontology.connectors.kyuubi import KyuubiDatabase
-from auto_ontology.connectors.mysql import MySQLDatabase
-from auto_ontology.connectors.postgres import PostgresDatabase
-from auto_ontology.connectors.snowflake import SnowflakeDatabase
-from auto_ontology.connectors.sqlite import SQLiteDatabase
-from auto_ontology.connectors.trino import TrinoDatabase
 
 logger = logging.getLogger(__name__)
 
@@ -42,20 +33,88 @@ logger = logging.getLogger(__name__)
 #
 # Note the keys below are connection-string schemes, NOT dialects: ``postgresql``,
 # ``heavydb`` and ``kyuubi`` are valid keys but none is a sqlglot dialect name.
-CONNECTOR_REGISTRY: dict[str, type[SQLDatabase]] = {
-    "postgres": PostgresDatabase,
-    "postgresql": PostgresDatabase,
-    "mysql": MySQLDatabase,
-    "databricks": DatabricksDatabase,
-    "duckdb": DuckDBDatabase,
-    "snowflake": SnowflakeDatabase,
-    "clickhouse": ClickHouseDatabase,
-    "heavydb": HeavyDBDatabase,
-    "kyuubi": KyuubiDatabase,
-    "sqlite": SQLiteDatabase,
-    "trino": TrinoDatabase,
-    "bigquery": BigQueryDatabase,
+#
+# Values are (module, class name) rather than the class itself: each
+# connector module imports its own third-party driver at module level (e.g.
+# ``mysql.connector``, ``snowflake.connector``), and some of those drivers
+# mutate process-global state in ways that break *other* drivers loaded into
+# the same process -- importing ``mysql-connector-python`` has been observed
+# to corrupt OpenSSL's default certificate-chain validation for every
+# ``pyodbc``/``msodbcsql18`` connection opened afterwards in that process,
+# even though pyodbc never touches mysql.connector directly. Resolving the
+# class lazily, only for the connector type actually in use, keeps unrelated
+# drivers out of the process entirely instead of importing all of them (and
+# whatever they do on import) at startup.
+CONNECTOR_SPECS: dict[str, tuple[str, str]] = {
+    "postgres": ("auto_ontology.connectors.postgres", "PostgresDatabase"),
+    "postgresql": ("auto_ontology.connectors.postgres", "PostgresDatabase"),
+    "mysql": ("auto_ontology.connectors.mysql", "MySQLDatabase"),
+    "databricks": ("auto_ontology.connectors.databricks", "DatabricksDatabase"),
+    "duckdb": ("auto_ontology.connectors.duckdb", "DuckDBDatabase"),
+    "snowflake": ("auto_ontology.connectors.snowflake", "SnowflakeDatabase"),
+    "clickhouse": ("auto_ontology.connectors.clickhouse", "ClickHouseDatabase"),
+    "heavydb": ("auto_ontology.connectors.heavydb", "HeavyDBDatabase"),
+    "kyuubi": ("auto_ontology.connectors.kyuubi", "KyuubiDatabase"),
+    "sqlite": ("auto_ontology.connectors.sqlite", "SQLiteDatabase"),
+    "trino": ("auto_ontology.connectors.trino", "TrinoDatabase"),
+    "bigquery": ("auto_ontology.connectors.bigquery", "BigQueryDatabase"),
+    "mssql": ("auto_ontology.connectors.tsql", "TSQLDatabase"),
 }
+
+# Connector types whose ``schemas`` ingestion allowlist is honoured (see
+# ``create_connector``). Checked by connection-string scheme rather than by
+# class identity, since the classes are no longer imported eagerly above.
+_SCHEMA_FILTER_CONNECTOR_TYPES = {
+    "databricks",
+    "snowflake",
+    "kyuubi",
+    "trino",
+    "bigquery",
+}
+
+
+def _load_connector_class(connector_type: str) -> type[SQLDatabase] | None:
+    """Import and return the connector class for *connector_type*, if known.
+
+    Imports only the one module the caller actually needs, rather than every
+    connector module up front -- see the comment on ``CONNECTOR_SPECS``.
+    """
+    spec = CONNECTOR_SPECS.get(connector_type)
+    if spec is None:
+        return None
+    module_name, class_name = spec
+    module = importlib.import_module(module_name)
+    return getattr(module, class_name)
+
+
+class _LazyConnectorRegistry(Mapping[str, "type[SQLDatabase]"]):
+    """Dict-like view over ``CONNECTOR_SPECS``.
+
+    Behaves like the old ``dict[str, type[SQLDatabase]]`` (iteration, ``len``,
+    ``in``, ``.items()``, ``registry["mssql"]``) for callers -- tests, mainly
+    -- that want to look up or enumerate connector classes directly, but each
+    class is only imported the moment it's actually looked up rather than all
+    at once, preserving the lazy-import property ``CONNECTOR_SPECS`` exists
+    for.
+    """
+
+    def __getitem__(self, key: str) -> type[SQLDatabase]:
+        cls = _load_connector_class(key)
+        if cls is None:
+            raise KeyError(key)
+        return cls
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(CONNECTOR_SPECS)
+
+    def __len__(self) -> int:
+        return len(CONNECTOR_SPECS)
+
+
+# Back-compat alias for code (mainly tests) that looks up or enumerates
+# connector classes directly rather than going through create_connector().
+CONNECTOR_REGISTRY: Mapping[str, type[SQLDatabase]] = _LazyConnectorRegistry()
+
 
 _connectors: list[SQLDatabase] | None = None
 
@@ -160,7 +219,7 @@ def create_connector(
             raise ValueError("Invalid connection string: No protocol scheme found.")
 
         connector_type = scheme.split("+", 1)[0].lower()
-        connector_class = CONNECTOR_REGISTRY.get(connector_type)
+        connector_class = _load_connector_class(connector_type)
 
         if connector_class is None:
             raise ValueError(
@@ -168,13 +227,7 @@ def create_connector(
                 f"Connection string: {connection_string}"
             )
 
-        if schemas and connector_class in (
-            DatabricksDatabase,
-            SnowflakeDatabase,
-            KyuubiDatabase,
-            TrinoDatabase,
-            BigQueryDatabase,
-        ):
+        if schemas and connector_type in _SCHEMA_FILTER_CONNECTOR_TYPES:
             connector = connector_class(connection_string, schemas=schemas)
         else:
             connector = connector_class(connection_string)

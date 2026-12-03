@@ -13,6 +13,7 @@ export enum ConnectionType {
 	TRINO = 'trino',
 	CLICKHOUSE = 'clickhouse',
 	BIGQUERY = 'bigquery',
+	MSSQL = 'mssql',
 }
 
 export const connectionDisplayName: Record<ConnectionType, string> = {
@@ -25,6 +26,7 @@ export const connectionDisplayName: Record<ConnectionType, string> = {
 	[ConnectionType.TRINO]: 'Trino',
 	[ConnectionType.CLICKHOUSE]: 'ClickHouse',
 	[ConnectionType.BIGQUERY]: 'BigQuery',
+	[ConnectionType.MSSQL]: 'Azure SQL / Synapse / Fabric',
 };
 
 export const isConnectionType = (value: string | null | undefined): value is ConnectionType =>
@@ -54,6 +56,8 @@ export type ConnectionFieldKey =
 	| 'project'
 	| 'datasets'
 	| 'location'
+	| 'authentication'
+	| 'tenant_id'
 	| 'table_allow_regex'
 	| 'table_deny_regex';
 
@@ -326,6 +330,58 @@ export const CONNECTION_FIELDS: Record<ConnectionType, ConnectionField[]> = {
 			placeholder: 'US',
 			optional: true,
 			hint: 'Optional BigQuery processing location, for example US or EU.',
+		},
+	],
+	[ConnectionType.MSSQL]: [
+		{
+			key: 'host',
+			label: 'Host',
+			placeholder: 'myserver.database.windows.net',
+			hint: 'Also accepts a Synapse serverless endpoint (…-ondemand.sql.azuresynapse.net) or a Fabric SQL endpoint hostname.',
+		},
+		{ key: 'port', label: 'Port', placeholder: '1433', optional: true },
+		{ key: 'database', label: 'Database', placeholder: 'mydb' },
+		{
+			key: 'authentication',
+			label: 'Authentication',
+			defaultValue: 'sql',
+			options: [
+				{ value: 'sql', label: 'SQL Login' },
+				{ value: 'aad_sp', label: 'Entra ID Service Principal' },
+			],
+			hint: 'Synapse serverless and most Fabric SQL endpoints have no SQL login to authenticate with — use Entra ID Service Principal for those.',
+		},
+		{
+			key: 'user',
+			label: 'User',
+			placeholder: 'app_user',
+			visibleWhen: { key: 'authentication', value: 'sql' },
+		},
+		{
+			key: 'password',
+			label: 'Password',
+			secret: true,
+			visibleWhen: { key: 'authentication', value: 'sql' },
+		},
+		{
+			key: 'user',
+			label: 'Client ID',
+			placeholder: '00000000-0000-0000-0000-000000000000',
+			visibleWhen: { key: 'authentication', value: 'aad_sp' },
+			hint: 'The app registration (service principal) authorised on the target database or workspace.',
+		},
+		{
+			key: 'password',
+			label: 'Client Secret',
+			secret: true,
+			visibleWhen: { key: 'authentication', value: 'aad_sp' },
+		},
+		{
+			key: 'tenant_id',
+			label: 'Tenant ID',
+			placeholder: '00000000-0000-0000-0000-000000000000',
+			visibleWhen: { key: 'authentication', value: 'aad_sp' },
+			hint: 'The Entra ID (Azure AD) tenant the service principal belongs to.',
 		},
 	],
 };

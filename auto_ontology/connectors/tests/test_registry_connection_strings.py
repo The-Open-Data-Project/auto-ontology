@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
+from auto_ontology.connectors.postgres import PostgresDatabase
 from auto_ontology.connectors.registry import (
-    PostgresDatabase,
     _redact,
     create_connector,
     parse_connection_strings,

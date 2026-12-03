@@ -52,6 +52,7 @@ The URL scheme selects the connector:
 | BigQuery      | `bigquery://`               | yes           |
 | Apache Kyuubi | `kyuubi://`                 | yes           |
 | HeavyDB       | `heavydb://`                | yes           |
+| Azure SQL / Synapse serverless / Fabric SQL endpoint | `mssql://` | no |
 | DuckDB        | `duckdb://`                 | no            |
 | SQLite        | `sqlite://`                 | no            |
 
@@ -101,6 +102,36 @@ downgrading:
 2. Remove any `bigquery://` entries from `CONNECTION_STRINGS`.
 
 After upgrading again, recreate the connections and re-ingest them.
+
+### Azure SQL / Synapse serverless / Fabric SQL endpoint
+
+One connector (`TSQLDatabase`) covers all three, since they speak the same
+T-SQL dialect over the same TDS wire protocol and differ only in hostname and
+accepted authentication. There is no UI form for it yet — add it through
+`CONNECTION_STRINGS`.
+
+Requires "ODBC Driver 18 for SQL Server" installed on the host (shipped in
+this repo's `Dockerfile`; a bare-metal or non-container deployment must
+install it separately — see Microsoft's install docs per OS).
+
+Two authentication modes:
+
+```text
+# SQL login — Azure SQL Database only; Synapse serverless and most Fabric
+# SQL endpoints don't have one to authenticate with.
+mssql://user:password@myserver.database.windows.net:1433/mydb
+
+# Entra ID service principal — works against all three. UID/PWD carry the
+# app registration's client ID and client secret, not a database login; the
+# principal still needs to be granted access on the target database
+# (CREATE USER FROM EXTERNAL PROVIDER, or the Synapse/Fabric equivalent).
+mssql://CLIENT_ID:CLIENT_SECRET@myworkspace-ondemand.sql.azuresynapse.net:1433/mydb?authentication=aad_sp&tenant_id=TENANT_ID
+```
+
+Query history (`get_queries`) and view definitions (`get_views`) depend on
+DMVs and catalog metadata that Azure SQL Database exposes but Synapse
+serverless and Fabric SQL endpoints may not; the connector treats a failure on
+either as "nothing available" rather than an ingestion error.
 
 ## Vault
 

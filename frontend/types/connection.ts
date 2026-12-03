@@ -89,6 +89,22 @@ export type BigQueryConnectionParams = {
 	location?: string;
 };
 
+export type MssqlConnectionParams = {
+	type: ConnectionType.MSSQL;
+	/** Also accepts a Synapse serverless or Fabric SQL endpoint hostname. */
+	host: string;
+	port?: string;
+	database: string;
+	/** `sql` (default) or `aad_sp` (Entra ID service principal). */
+	authentication?: 'sql' | 'aad_sp';
+	/** A database login under `sql`, or the service principal's client ID under `aad_sp`. */
+	user: string;
+	/** A database password under `sql`, or the service principal's client secret under `aad_sp`. */
+	password: string;
+	/** Required only when `authentication` is `aad_sp`. */
+	tenant_id?: string;
+};
+
 /**
  * Ingestion filters offered on every connector, regardless of type.
  *
@@ -111,6 +127,7 @@ export type ConnectionParams = (
 	| SnowflakeConnectionParams
 	| HeavyDBConnectionParams
 	| BigQueryConnectionParams
+	| MssqlConnectionParams
 ) &
 	TableFilterParams;
 

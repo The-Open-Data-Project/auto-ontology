@@ -49,6 +49,7 @@ RUN apt-get update \
         curl \
         git \
         libpq-dev \
+        unixodbc-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # Install uv without introducing a non-NVIDIA build stage.
@@ -79,12 +80,27 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # The pinned base image predates later Ubuntu security fixes (libssl3, gpgv,
 # ...), so apply them before installing anything on top.
+#
+# msodbcsql18 (the TSQLDatabase connector's runtime driver -- Azure SQL,
+# Synapse serverless, Fabric SQL endpoints) isn't in Ubuntu's own repos, so its
+# Microsoft apt repo has to be registered first. curl/gnupg are only needed to
+# do that and are removed again once the driver package is installed, so they
+# don't linger in the final image as extra attack surface.
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
         ca-certificates \
+        curl \
+        gnupg \
         libpq5 \
         tini \
+ && curl -sSL https://packages.microsoft.com/keys/microsoft.asc \
+        | gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/ubuntu/22.04/prod jammy main" \
+        > /etc/apt/sources.list.d/mssql-release.list \
+ && apt-get update \
+ && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 unixodbc \
+ && apt-get purge -y --auto-remove gnupg \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 1000 auto_ontology \
  && useradd  --system --uid 1000 --gid auto_ontology --home /app --shell /usr/sbin/nologin auto_ontology

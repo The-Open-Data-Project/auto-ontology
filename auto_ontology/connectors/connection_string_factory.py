@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 DEFAULT_POSTGRES_PORT = "5432"
 DEFAULT_MYSQL_PORT = "3306"
+DEFAULT_MSSQL_PORT = "1433"
 DEFAULT_HEAVYDB_PORT = "6274"
 DEFAULT_KYUUBI_PORT = "10000"
 DEFAULT_TRINO_PORT = "8080"
@@ -256,6 +257,35 @@ def build_connection_string(connection: Mapping[str, Any]) -> str:
             f"heavydb://{_enc(user)}:{_enc(password)}@{host}:{port}/{_enc(database)}"
             f"?protocol={_enc(protocol)}"
         )
+
+    if conn_type == "mssql":
+        host = _require(connection, "host").rstrip("/")
+        database = _require(connection, "database")
+        port = str(connection.get("port") or "").strip() or DEFAULT_MSSQL_PORT
+
+        # Entra ID service principal: user/password carry the app's client ID
+        # and client secret rather than a database login, and tenant_id is
+        # required alongside them. This is the mode to reach for against
+        # Synapse serverless or a Fabric SQL endpoint, neither of which needs
+        # a SQL login configured at all.
+        auth_mode = str(connection.get("authentication") or "sql").strip().lower()
+        if auth_mode == "aad_sp":
+            client_id = _require(connection, "user")
+            client_secret = _require(connection, "password")
+            tenant_id = _require(connection, "tenant_id")
+            url = (
+                f"mssql://{_enc(client_id)}:{_enc(client_secret)}@{host}:{port}"
+                f"/{_enc(database)}?authentication=aad_sp&tenant_id={_enc(tenant_id)}"
+            )
+        elif auth_mode == "sql":
+            user = _require(connection, "user")
+            password = _require(connection, "password")
+            url = (
+                f"mssql://{_enc(user)}:{_enc(password)}@{host}:{port}/{_enc(database)}"
+            )
+        else:
+            raise ValueError(f"Unsupported mssql authentication mode: {auth_mode!r}")
+        return url
 
     if conn_type == "bigquery":
         database = _require(connection, "database")
